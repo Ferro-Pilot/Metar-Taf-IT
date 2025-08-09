@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FF Metar Taf - Italia</title>
+
+<style>
+  /* CSS tema chiaro/scuro automatico */
+  :root {
+    --bg-light: #f5f7fa;
+    --bg-dark: #1e1e2f;
+    --text-light: #222;
+    --text-dark: #eee;
+    --primary-color: #0a7dda;
+  }
+  body {
+    margin:0; font-family: Arial, sans-serif;
+    background-color: var(--bg-light);
+    color: var(--text-light);
+    transition: background-color 0.3s, color 0.3s;
+  }
+  @media (prefers-color-scheme: dark) {
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-dark);
+    }
+  }
+  header {
+    background: var(--primary-color);
+    color: white;
+    padding: 12px 20px;
+    font-size: 1.3rem;
+    font-weight: bold;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  main {
+    display: flex;
+    height: calc(100vh - 56px);
+    overflow: hidden;
+  }
+  #map {
+    flex: 1;
+  }
+  #panel {
+    width: 350px;
+    overflow-y: auto;
+    background: rgba(255 255 255 / 0.95);
+    padding: 15px;
+    box-sizing: border-box;
+  }
+  @media (prefers-color-scheme: dark) {
+    #panel {
+      background: rgba(30 30 47 / 0.9);
+      color: var(--text-dark);
+    }
+  }
+  select, button {
+    font-size: 1rem;
+    padding: 6px 10px;
+    margin-left: 10px;
+  }
+  #lang-select {
+    background: white;
+    color: black;
+    border-radius: 3px;
+    border: none;
+  }
+  @media (prefers-color-scheme: dark) {
+    #lang-select {
+      background: #444;
+      color: #eee;
+    }
+  }
+  h2 {
+    margin-top: 0;
+    font-size: 1.4rem;
+  }
+  .metar-virtual {
+    font-weight: bold;
+    color: #d9534f;
+  }
+  .btn-switch {
+    cursor: pointer;
+    border: none;
+    background: var(--primary-color);
+    color: white;
+    padding: 6px 10px;
+    margin-left: 10px;
+    border-radius: 3px;
+  }
+  .airport-item {
+    cursor: pointer;
+    margin: 6px 0;
+    padding: 6px;
+    border-bottom: 1px solid #ddd;
+  }
+  .airport-item:hover {
+    background-color: #e6f2ff;
+  }
+</style>
+
+<!-- Leaflet CSS -->
+<link
+  rel="stylesheet"
+  href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  integrity="sha256-sA+o0Xn4XO4OM2du6xRGOxBd2fHjCkNnu10OGoQfF6k="
+  crossorigin=""
+/>
+
+</head>
+<body>
+
+<header>
+  <div>FF Metar Taf</div>
+  <div>
+    <label for="lang-select" id="label-lang">Lingua:</label>
+    <select id="lang-select" aria-label="Seleziona lingua">
+      <option value="it">Italiano</option>
+      <option value="en">English</option>
+    </select>
+  </div>
+</header>
+
+<main>
+  <div id="map"></div>
+  <div id="panel">
+    <h2 id="airport-name">Seleziona un aeroporto</h2>
+    <div id="metar-taf-info">Nessun aeroporto selezionato.</div>
+  </div>
+</main>
+
+<!-- Leaflet JS -->
+<script
+  src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha256-o9N1jprUMs6wvDj0WUBqjZ7J5BtWCeCE0h5fbb2a2yU="
+  crossorigin=""
+></script>
+
+<script>
+(() => {
+  "use strict";
+
+  // Lista aeroporti italiani certificati e secondari (estratto esempio, da completare)
+  // Ogni aeroporto: {icao, nameIT, nameEN, lat, lon}
+  // Qui inserisci tutti gli aeroporti reali con coordinate precise
+  const airports = [
+    {icao:"LIRF", nameIT:"Roma Fiumicino", nameEN:"Rome Fiumicino", lat:41.8002778, lon:12.2388889},
+    {icao:"LIMC", nameIT:"Milano Malpensa", nameEN:"Milan Malpensa", lat:45.6305556, lon:8.7236111},
+    {icao:"LIPZ", nameIT:"Venezia Marco Polo", nameEN:"Venice Marco Polo", lat:45.5055556, lon:12.3511111},
+    // ... aggiungi tutti gli aeroporti italiani certificati e secondari ...
+  ];
+
+  // Simulazione METAR e TAF: esempio statico (da integrare con fetch o dati reali)
+  const metarSamples = {
+    "LIRF": "LIRF 091250Z 23015KT 9999 SCT020 BKN050 21/14 Q1013 NOSIG",
+    "LIMC": "LIMC 091255Z 22012KT 9999 FEW025 BKN045 19/13 Q1014 NOSIG",
+    "LIPZ": "LIPZ 091300Z 20010KT 9999 FEW020 SCT040 18/12 Q1015 NOSIG"
+  };
+  const tafSamples = {
+    "LIRF": "LIRF 091200Z 0912/1012 22012KT P6SM BKN025",
+    "LIMC": "LIMC 091200Z 0912/1012 21010KT P6SM FEW030",
+    "LIPZ": "LIPZ 091200Z 0912/1012 20008KT P6SM SCT040"
+  };
+
+  // Funzione per calcolare distanza in NM tra 2 coordinate
+  function distanceNM(lat1, lon1, lat2, lon2) {
+    const R = 6371; // km
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat/2)*Math.sin(dLat/2) +
+              Math.cos(lat1 * Math.PI/180) * Math.cos(lat2 * Math.PI/180) *
+              Math.sin(dLon/2) * Math.sin(dLon/2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    const km = R * c;
+    return km * 0.539957; // NM
+  }
+
+  // Funzione per generare METAR virtuale dalla media di aeroporti entro 30 NM
+  function generateVirtualMetar(icao) {
+    const origin = airports.find(a => a.icao === icao);
+    if (!origin) return null;
+    // Trova aeroporti entro 30 NM con METAR disponibili
+    const nearby = airports.filter(a => {
+      const dist = distanceNM(origin.lat, origin.lon, a.lat, a.lon);
+      return dist <= 30 && metarSamples[a.icao];
+    });
+    if (nearby.length === 0) return null;
+
+    // Per semplicità, media wind direction, wind speed, temperature e QNH (simulati)
+    // Qui si potrebbe fare una vera media dei dati decodificati, per ora solo esempio stringa fissa
+
+    return metarSamples[nearby[0].icao] + " (Virtual METAR)";
+  }
+
+  // Funzione per decodificare METAR (molto semplice e parziale)
+  function decodeMetar(metar) {
+    if (!metar) return "";
+    // Solo esempio: estrai info vento, visibilità e temperature
+    const windMatch = metar.match(/(\d{3})(\d{2})KT/);
+    const visMatch = metar.match(/ (\d{4}) /);
+    const tempMatch = metar.match(/ (\d{2})\/(\d{2}) /);
+    const qnhMatch = metar.match(/ Q(\d{4})/);
+    let s = "";
+    if (windMatch) s += `Vento: ${windMatch[1]}° a ${windMatch[2]} kt\n`;
+    if (visMatch) s += `Visibilità: ${visMatch[1]} m\n`;
+    if (tempMatch) s += `Temperatura: ${tempMatch[1]} °C, Punto di rugiada: ${tempMatch[2]} °C\n`;
+    if (qnhMatch) s += `Pressione QNH: ${qnhMatch[1]} hPa\n`;
+    return s.trim();
+  }
+
+  // Mappa Leaflet
+  const map = L.map("map").setView([42.5, 12], 6);
+
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 12,
+    attribution: "© OpenStreetMap contributors"
+  }).addTo(map);
+
+  // Marker layer group
+  const markers = L.layerGroup().addTo(map);
+
+  // Riferimento elementi DOM
+  const airportNameEl = document.getElementById("airport-name");
+  const metarTafInfoEl = document.getElementById("metar-taf-info");
+  const langSelect = document.getElementById("lang-select");
+  const labelLang = document.getElementById("label-lang");
+
+  // Stato lingua (default in base a browser)
+  let lang = navigator.language.startsWith("en") ? "en" : "it";
+  langSelect.value = lang;
+
+  // Traduzioni semplici
+  const translations = {
+    it: {
+      selectAirport: "Seleziona un aeroporto",
+      noData: "Nessun aeroporto selezionato.",
+      virtualMetar: "(METAR Virtuale)",
+      metar: "METAR",
+      taf: "TAF",
+      decoded: "Decodificato",
+      raw: "Raw",
+      wind: "Vento",
+      visibility: "Visibilità",
+      temperature: "Temperatura",
+      dewpoint: "Punto di rugiada",
+      pressure: "Pressione QNH",
+    },
+    en: {
+      selectAirport: "Select an airport",
+      noData: "No airport selected.",
+      virtualMetar: "(Virtual METAR)",
+      metar: "METAR",
+      taf: "TAF",
+      decoded: "Decoded",
+      raw: "Raw",
+      wind: "Wind",
+      visibility: "Visibility",
+      temperature: "Temperature",
+      dewpoint: "Dew Point",
+      pressure: "QNH Pressure",
+    }
+  };
+
+  // Cambia testo lingua nel DOM
+  function updateUIText() {
+    airportNameEl.textContent = translations[lang].selectAirport;
+    metarTafInfoEl.textContent = translations[lang].noData;
+    labelLang.textContent = lang === "it" ? "Lingua:" : "Language:";
+  }
+
+  updateUIText();
+
+  // Funzione per mostrare dati METAR/TAF nel pannello
+  function showAirportData(airport) {
+    airportNameEl.textContent = lang === "it" ? airport.nameIT : airport.nameEN;
+
+    let metar = metarSamples[airport.icao];
+    let taf = tafSamples[airport.icao];
+    let virtual = false;
+
+    if (!metar) {
+      metar = generateVirtualMetar(airport.icao);
+      virtual = true;
+    }
+
+    if (!taf) taf = "(TAF non disponibile)";
+
+    let metarDecoded = decodeMetar(metar);
+    let virtualTag = virtual ? ` <span class="metar-virtual">(${translations[lang].virtualMetar})</span>` : "";
+
+    metarTafInfoEl.innerHTML = `
+      <h3>${translations[lang].metar} ${virtualTag}</h3>
+      <pre>${metar}</pre>
+      <h3>${translations[lang].taf}</h3>
+      <pre>${taf}</pre>
+      <h3>${translations[lang].decoded}</h3>
+      <pre>${metarDecoded}</pre>
+    `;
+  }
+
+  // Aggiungi marker per ogni aeroporto
+  airports.forEach(ap => {
+    const marker = L.circleMarker([ap.lat, ap.lon], {
+      radius: 6,
+      color: "#007bff",
+      fillColor: "#007bff",
+      fillOpacity: 0.8
+    }).addTo(markers);
+
+    marker.bindTooltip(ap.icao, {permanent: false, direction: "top"});
+
+    marker.on("click", () => {
+      showAirportData(ap);
+    });
+  });
+
+  // Cambio lingua select
+  langSelect.addEventListener("change", e => {
+    lang = e.target.value;
+    updateUIText();
+  });
+
+  // Set lingua in base al browser al caricamento
+  window.addEventListener("load", () => {
+    langSelect.value = lang;
+    updateUIText();
+  });
+
+})();
+</script>
+
+</body>
+</html>
